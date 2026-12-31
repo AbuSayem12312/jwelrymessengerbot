@@ -169,6 +169,16 @@ async function handleAdmin(store, adminId, text, imageUrl) {
   }
 
   try {
+    // নির্দিষ্ট কমান্ড — AI ছাড়াই সাথে সাথে কাজ করবে
+    const lowerText = (text || '').trim().toLowerCase();
+    const looksLikeProductList = /(^|\s)(প্রোডাক্ট লিস্ট|product\s*list|পণ্য লিস্ট|সব প্রোডাক্ট)/.test(text || '') || lowerText === 'প্রোডাক্ট লিস্ট' || lowerText.includes('product list');
+    if (looksLikeProductList) {
+      return await sendProductListMessage(store, adminId);
+    }
+    if (/(^|\s)(অর্ডার লিস্ট|order\s*list)/.test(text || '') || lowerText.includes('order list')) {
+      return await sendOrderListMessage(store, adminId);
+    }
+
     const result = await processAdminMessage({
       message: text,
       pendingImageUrl,
@@ -176,6 +186,15 @@ async function handleAdmin(store, adminId, text, imageUrl) {
       orders: store.orders,
       defaults: DEFAULTS
     });
+
+    // ডিটারমিনিস্টিক লিস্ট কম্যান্ড — AI-র উপর নির্ভর করবে না, সবসময় কাজ করবে
+    if (result.intent === 'list_products') {
+      return await sendProductListMessage(store, adminId);
+    }
+
+    if (result.intent === 'list_orders') {
+      return await sendOrderListMessage(store, adminId);
+    }
 
     if (result.intent === 'add_product' && result.product?.name) {
       const p = result.product;
@@ -264,6 +283,17 @@ async function handleCustomer(store, customerId, text) {
     appendConversation(store, customerId, 'user', text);
     appendConversation(store, customerId, 'model', result.reply || '');
 
+    // কাস্টমার প্রোডাক্ট দেখতে চাইলে এবং AI কোনো id না দিলে, সক্রিয় সব প্রোডাক্ট দেখানো হবে
+    const wantsToBrowse = /(দেখ|লিস্ট|কী আছে|কি আছে|দাম|আছে|গয়না|jewel|ring|necklace)/i.test(text);
+    if (wantsToBrowse && !(Array.isArray(result.showProductIds) && result.showProductIds.length > 0)) {
+      const activeProds = store.products.filter((p) => p.active !== false && p.stock > 0);
+      result.showProductIds = activeProds.map((p) => p.id).slice(0, 4);
+      if (activeProds.length > 0 && !(result.reply || '').match(/টাকা/)) {
+        const list = activeProds.map((p, i) => `${i + 1}. ${p.name} - ${p.price} টাকা | সাইজ: ${p.sizes.join(', ')}`);
+        result.reply = `${result.reply || ''}\n\n🛍️ আমাদের পণ্য:\n${list.join('\n')}`.trim();
+      }
+    }
+
     // কাস্টমারকে প্রোডাক্টের ছবি পাঠানো (যদি থাকে)
     if (Array.isArray(result.showProductIds) && result.showProductIds.length > 0) {
       for (const pid of result.showProductIds.slice(0, 4)) {
@@ -332,6 +362,28 @@ async function handleCustomer(store, customerId, text) {
       'দুঃখিত, এই মুহূর্তে একটু টেকনিক্যাল সমস্যা হচ্ছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
     );
   }
+}
+
+async function sendProductListMessage(store, adminId) {
+  const list = store.products.map(
+    (p, i) =>
+      `${i + 1}. [${p.id}] ${p.name} - ${p.price} টাকা | সাইজ: ${p.sizes.join(', ')} | স্টক: ${p.stock}${p.active === false ? ' | ⛔ বন্ধ' : ''}`
+  );
+  const msg = store.products.length
+    ? `📦 আপনার প্রোডাক্ট তালিকা (${store.products.length}টি):\n\n` + list.join('\n')
+    : '📦 এখনো কোনো প্রোডাক্ট যোগ করা হয়নি।\nছবি পাঠিয়ে লিখুন: নতুন প্রোডাক্ট: [নাম], দাম: [টাকা], সাইজ: [S, M, L], স্টক: [সংখ্যা]';
+  await sendTextMessage(adminId, msg);
+}
+
+async function sendOrderListMessage(store, adminId) {
+  const list = store.orders.slice(-10).map(
+    (o) =>
+      `${o.id} | ${o.productName} (${o.size} x${o.quantity}) | ${o.customerName}, ${o.phone} | মোট: ${o.total} টাকা | ${o.status}`
+  );
+  const msg = store.orders.length
+    ? `🛒 সাম্প্রতিক অর্ডার (${Math.min(store.orders.length, 10)}টি):\n\n` + list.join('\n')
+    : '🛒 এখনো কোনো অর্ডার আসেনি।';
+  await sendTextMessage(adminId, msg);
 }
 
 app.listen(PORT, () => {
